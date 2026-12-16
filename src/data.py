@@ -92,7 +92,7 @@ def main():
 
         for i in range(len(snr_list_100)) :
             if i % 1000 == 0 : print(i)
-            data_100_noisy[i] += src.noise.apply_noises(data_100_noisy[i],snr_dB=snr_list_100[i])
+            data_100_noisy[i] = src.noise.apply_noises(data_100_noisy[i],snr_dB=snr_list_100[i])
             
         data_100_noisy = data_100_noisy.astype(np.float32)
 
@@ -140,7 +140,7 @@ def main():
 
         for i in range(len(snr_list_500)) :
             if i % 1000 == 0 : print(i)
-            data_500_noisy[i] += noise.apply_noises(data_500_noisy[i],snr_dB=snr_list_500[i])
+            data_500_noisy[i] = noise.apply_noises(data_500_noisy[i],snr_dB=snr_list_500[i])
 
 
         # Splitting into train test val datasets

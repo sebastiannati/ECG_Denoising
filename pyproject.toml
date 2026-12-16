@@ -1,0 +1,29 @@
+[project]
+name = "ecg-denoising"
+version = "0.1.0"
+description = "ECG denoising with a convolutional denoising autoencoder"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "matplotlib",
+    "numpy",
+    "pandas",
+    "scikit-learn",
+    "torch",
+    "triton-rocm", # dépendance de torch, publiée seulement sur l'index PyTorch
+    "wfdb",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+# Version de PyTorch pour GPU AMD (ROCm)
+[[tool.uv.index]]
+name = "pytorch-rocm"
+url = "https://download.pytorch.org/whl/rocm7.2"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-rocm" }
+triton-rocm = { index = "pytorch-rocm" }

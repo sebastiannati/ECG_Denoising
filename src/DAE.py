@@ -5,6 +5,28 @@ import time
 import matplotlib.pyplot as plt
 import os
 
+class Arctan(nn.Module):
+    """arctan(x), bounded in ]-pi/2, pi/2["""
+    def forward(self,x):
+        return torch.atan(x)
+
+class Arcsinh(nn.Module):
+    """arcsinh(x), linear around 0 and logarithmic for large values (never saturates)"""
+    def forward(self,x):
+        return torch.asinh(x)
+
+# Available activations
+ACTIVATIONS = {'arctan':Arctan,
+               'arcsinh':Arcsinh,
+               'tanh':nn.Tanh,
+               'softsign':nn.Softsign,
+               'elu':nn.ELU,
+               'gelu':nn.GELU,
+               'silu':nn.SiLU,
+               'mish':nn.Mish,
+               'leaky_relu':nn.LeakyReLU,
+               'relu':nn.ReLU}
+
 class ECG_DAE(nn.Module):
     def __init__(self,input,nb_layers=2,activation_type='tanh',pooling_type='avg',mode = 'try',**kwargs):
 
@@ -14,11 +36,9 @@ class ECG_DAE(nn.Module):
 
         if len(input) != 3 :
             print(f"The input dimension should be (batch_size,n_channels,signal_length) but it is not : {len(input)} dimensions")
-            raise("Wrong input dimensions")
+            raise ValueError("Wrong input dimensions")
 
-        activations = {'tanh':nn.Tanh(),
-                       'relu':nn.ReLU()}
-        activation = activations[activation_type]
+        activation = ACTIVATIONS[activation_type]()
 
         poolings = {'avg': nn.AvgPool1d(2),
                     'max': nn.MaxPool1d(2)} # Divide by two each layer

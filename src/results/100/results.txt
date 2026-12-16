@@ -276,3 +276,10 @@ Training took 6:0 - Final test loss 0.0008
 	 -epochs :100 
 	 -learning_rate : 0.001  
 	 -Optimizer : adam  
+Training took 5:41 - Final test loss 0.0015
+ Parameters : 
+	 - layers : 2 
+	 --batch_size : 32
+	 -epochs :100 
+	 -learning_rate : 0.0010998787335882105  
+	 -Optimizer : adam  

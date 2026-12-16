@@ -4,10 +4,10 @@ import torch.nn as nn
 import time 
 import matplotlib.pyplot as plt
 import os
-from torch.utils.data import DataLoader
 from src.noise import plot_signal
 from src.DAE import ECG_DAE
 
+@torch.no_grad() # No gradients needed, saves GPU memory
 def evaluate(model,criterion,X,y):
     model.eval() # Evaluation mode
 
@@ -31,8 +31,8 @@ def evaluate(model,criterion,X,y):
         x_signal = X_np[sample].flatten()
         y_pred_signal = y_pred_np[sample].flatten() 
 
-        snr_x_total += calculate_snr(y_signal.T,x_signal.T)
-        snr_y_total += calculate_snr(y_signal.T,y_pred_signal.T)
+        snr_x_total += calculate_snr(y_signal, x_signal - y_signal)
+        snr_y_total += calculate_snr(y_signal, y_pred_signal - y_signal)
 
 
     snr_x = snr_x_total / batch_size
@@ -49,7 +49,24 @@ def train_batch(model,X,y,optimizer,criterion,**kwargs):
 
     # Gradient update
     optimizer.step()
-    return loss.item()
+    return loss.detach() # .item() would make the CPU wait for the GPU at each batch
+
+@torch.no_grad()
+def plot_test_sample(model,X_test,y_test,vrs):
+    '''Compares the original signal of the first test ECG with the noisy one, then with the denoised one, and the noisy signal with the denoised one.'''
+    model.eval()
+    original = y_test[0].cpu().numpy()
+    noisy = X_test[0].cpu().numpy()
+    denoised = model(X_test[:1])[0].cpu().numpy()
+
+    for signal,label,signal2,label2 in ((original,'Original',noisy,'Noisy'),
+                                        (original,'Original',denoised,'Denoised'),
+                                        (noisy,'Noisy',denoised,'Denoised')):
+        plot_signal(signal.T,signal2.T,
+                    name = f'results/{vrs}/{label.lower()}_vs_{label2.lower()}',
+                    label = label,
+                    label2 = label2,
+                    title = f'{label} vs {label2.lower()} ECG')
 
 def train(dataset,X_val,y_val,X_test,y_test,nb_epochs,batch_size,optimizer,lr,layers,activation,pooling,vrs, device,mode) :
 
@@ -58,7 +75,9 @@ def train(dataset,X_val,y_val,X_test,y_test,nb_epochs,batch_size,optimizer,lr,la
                         activation_type=activation,
                         pooling_type=pooling,mode=mode).to(device)
 
-    train_dataloader = DataLoader(dataset=dataset,batch_size=batch_size,shuffle=False)
+    # The whole training set fits in GPU memory : much faster than loading the ECGs one by one
+    X_train = dataset.X.view(len(dataset),12,-1).to(device)
+    y_train = dataset.y.view(len(dataset),12,-1).to(device)
 
     # Criterion
     criterion = nn.MSELoss()
@@ -83,7 +102,6 @@ def train(dataset,X_val,y_val,X_test,y_test,nb_epochs,batch_size,optimizer,lr,la
         val_losses = []
         val_snr_x = []
         val_snr_y = []
-        min_snr = 3
 
     # Training time measure
     start = time.time()
@@ -91,9 +109,10 @@ def train(dataset,X_val,y_val,X_test,y_test,nb_epochs,batch_size,optimizer,lr,la
     for epoch in epochs:
         print(f"Training epoch {epoch}/{nb_epochs}")
         epoch_loss_train = [] # train loss of epoch
-        for X_batch,y_batch in train_dataloader:
-            X_batch = X_batch.to(device)
-            y_batch = y_batch.to(device)
+        # New random order at each epoch
+        for idx in torch.randperm(len(dataset),device=device).split(batch_size):
+            X_batch = X_train[idx]
+            y_batch = y_train[idx]
             loss = train_batch(model=model, # loss of training on batch
                             X=X_batch,
                             y=y_batch,
@@ -101,7 +120,7 @@ def train(dataset,X_val,y_val,X_test,y_test,nb_epochs,batch_size,optimizer,lr,la
                             ,criterion=criterion)
             if not(mode == "search") : epoch_loss_train.append(loss) # add loss
         if not(mode == "search") :
-            epoch_loss_train = torch.tensor(epoch_loss_train).mean().item() # Mean loss
+            epoch_loss_train = torch.stack(epoch_loss_train).mean().item() # Mean loss
             
             epoch_loss_val, epoch_val_snr_x, epoch_val_snr_y = evaluate(model,criterion,X_val,y_val)
             print("Train loss: {:.4f} | Validation loss: {:.4f} | Validation Noisy SNR: {:.4f} | Validation DeNoisy SNR: {:.4f}".format(epoch_loss_train,epoch_loss_val,epoch_val_snr_x,epoch_val_snr_y))
@@ -116,6 +135,11 @@ def train(dataset,X_val,y_val,X_test,y_test,nb_epochs,batch_size,optimizer,lr,la
     seconds = int(end%60)
     print("Training took {} minutes and {} seconds".format(minutes,seconds))
     
+    # In search mode, configurations are compared on the validation set, the test set is kept unseen
+    if mode == "search" :
+        val_loss,_,val_snr = evaluate(model,criterion,X_val,y_val)
+        return val_loss,val_snr
+
     test_loss,test_snr_x,test_snr_y = evaluate(model,criterion,X_test,y_test)
     if not(mode == "search") : 
         print(f"Test loss : {test_loss} | Test Noisy SNR : {test_snr_x} | Test DeNoisy SNR : {test_snr_y}")
@@ -146,17 +170,7 @@ def train(dataset,X_val,y_val,X_test,y_test,nb_epochs,batch_size,optimizer,lr,la
         plt.savefig(f'results/{vrs}/Training_Validation_SNR_layer-{layers}-_epochs-{nb_epochs}-_batchsize-{batch_size}.pdf')   
         plt.close()
 
-        x_test = X_test[0]
-        y_pred = model(x_test.view(1,12,10*int(vrs)))
-        y_test = y_test[0]
-
-        plot_signal(y_test.detach().cpu().numpy().T,
-                    y_pred.detach().cpu().numpy().T,
-                    name = f'results/{vrs}/clear_denoisy')
-        
-        plot_signal(y_test.detach().cpu().numpy().T,
-                    x_test.detach().cpu().numpy().T,
-                    name = f'results/{vrs}/clear_noisy')
+        plot_test_sample(model,X_test,y_test,vrs)
 
         if mode == 'best' :
             torch.save(model.state_dict(),f'results/{vrs}/best_modelweights.pth')

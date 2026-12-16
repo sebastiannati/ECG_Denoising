@@ -96,37 +96,151 @@ where:
 - $R$ is the **resistance**
 
 
+## 3. Model
+
+### 3.1 Architecture
+
+The model (`src/DAE.py`) is a 1D convolutional **Denoising Autoencoder (DAE)**. It receives a noisy ECG of 12 leads and 1000 samples (10 seconds at 100 Hz) and is trained to output the clean ECG, by minimizing the Mean Squared Error (MSE) between the two.
+
+With $L$ the number of layers (`nb_layers`) :
+
+- **Encoder** : $L$ blocks `Conv1d → activation → pooling`. Each block doubles the number of channels and divides the length of the signal by 2. The kernel size decreases from $2L+1$ to 3.
+- **Bottleneck** : `Conv1d → activation → upsampling`, with a constant number of channels.
+- **Decoder** : $L-1$ blocks `Conv1d → activation → upsampling`. Each block halves the number of channels and doubles the length of the signal, and the last one brings it back to 1000 samples.
+- **Output layer** : a `Conv1d` without activation, so that the output is not bounded.
+
+Shapes (channels × length) for $L = 4$ :
+
+| Stage | Kernel size | Output shape |
+|---|---|---|
+| Input | - | 12 × 1000 |
+| Encoder 1 | 9 | 24 × 500 |
+| Encoder 2 | 7 | 48 × 250 |
+| Encoder 3 | 5 | 96 × 125 |
+| Encoder 4 | 3 | 192 × 62 |
+| Bottleneck | 3 | 192 × 124 |
+| Decoder 1 | 3 | 96 × 248 |
+| Decoder 2 | 5 | 48 × 496 |
+| Decoder 3 | 7 | 24 × 1000 |
+| Output | 3 | 12 × 1000 |
+
+Size of the model depending on the number of layers :
+
+| Layers | Encoder output | Parameters |
+|---|---|---|
+| 2 | 48 × 250 | 16,284 |
+| 3 | 96 × 125 | 70,044 |
+| 4 | 192 × 62 | 287,580 |
+| 5 | 384 × 31 | 1,159,836 |
+| 6 | 768 × 15 | 4,650,204 |
+
+There are no skip connections between the encoder and the decoder : the whole signal has to be rebuilt from the encoder output, whose time resolution is reduced.
+
+### 3.2 Random search
+
+The hyperparameters are chosen with a random search (`src/search.py`). Current search space :
+
+| Hyperparameter | Values | Sampling |
+|---|---|---|
+| Learning rate | $10^{-4}$ to $10^{-2}$ | log-uniform |
+| Epochs | 20, 50, 100 | uniform |
+| Batch size | 32, 64 | uniform |
+| Layers | 2, 3 | uniform |
+| Pooling | average, max | uniform |
+| Activation | arctan, arcsinh, tanh, softsign, elu, gelu, silu, mish, leaky_relu, relu | balanced : same number of configurations each |
+| Optimizer | Adam | fixed |
+
+1. Each configuration is trained on the training set (80% of the ECGs) and evaluated on the validation set (10%). The results are saved in `src/results/100/RandomSearch_Results.csv` after each configuration.
+2. The configuration with the highest mean validation SNR is selected.
+3. It is trained again, then evaluated on the test set (10%), which is not used during the search.
+
+The SNR of a denoised signal $\hat{y}$ is computed from its remaining error with respect to the clean signal $y$ :
+
+$$SNR_{dB} = 10\log_{10}\left(\frac{\sum y^2}{\sum (\hat{y} - y)^2}\right)$$
+
+The higher it is, the better. The model is only useful if this SNR is higher than that of the noisy signal.
+
+The same seed (`-seed`, 42 by default) and number of configurations (`-n_configs`) always give the same list of configurations.
+
+### 3.3 Results
+
+The search was stopped after 57 configurations. The search space was narrowed along the way : the first configurations also include 4 to 6 layers, batch sizes up to 512, 10 to 200 epochs and learning rates down to $10^{-6}$. From the 27th one, the training set is shuffled at each epoch. The scores are therefore not a strict comparison of the hyperparameters.
+
+Best configuration : ReLU, 2 layers, average pooling, batch size 32, 100 epochs, Adam with a learning rate of $1.1 \times 10^{-3}$.
+
+| Mean SNR | Noisy | Denoised |
+|---|---|---|
+| Validation set | 15.52 dB | 17.40 dB |
+| Test set | 15.83 dB | **17.54 dB** |
+
+On one test ECG with a single type of noise at 5 dB, the baseline wander is the least well removed :
+
+| Noise | SNR after denoising |
+|---|---|
+| Power line interference | 20.4 dB |
+| Motion artifacts | 16.1 dB |
+| Muscle noise | 15.0 dB |
+| White Gaussian noise | 14.9 dB |
+| Baseline wander | 9.7 dB |
+
+The graphs are in `src/results/100/` (`original_vs_noisy`, `original_vs_denoised` and `noisy_vs_denoised`).
+
+# Installation
+
+**Requirements :** Linux x86_64, about 25 GB of free disk space (PyTorch ROCm and the dataset) and, preferably, an AMD GPU supported by ROCm. Without a GPU, the code runs on the CPU, but much slower.
+
+All the commands are run from the root of the project.
+
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) :
+    ```bash
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+    ```
+
+2. Install Python 3.12 and the dependencies. uv creates the `.venv` environment with the exact versions of `uv.lock`, there is no need to activate it :
+    ```bash
+    uv sync
+    ```
+    The download is large (PyTorch ROCm alone is more than 6 GB).
+
+3. Check that the GPU is detected (should print `True`) :
+    ```bash
+    uv run python -c "import torch; print(torch.cuda.is_available())"
+    ```
+    If it prints `False` with an AMD GPU, your user probably has no access to it. Run this command, then log out and back in :
+    ```bash
+    sudo usermod -aG render,video $USER
+    ```
+
+4. Download the [PTB-XL 1.0.3](https://physionet.org/content/ptb-xl/1.0.3/) dataset (1.8 GB) and put the `records100` folder in `src/data/` :
+    ```bash
+    mkdir -p src/data
+    curl -L -o ptb-xl.zip https://physionet.org/content/ptb-xl/get-zip/1.0.3/
+    unzip -q ptb-xl.zip "*/records100/*" -d ptb-xl
+    mv ptb-xl/*/records100 src/data/
+    rm -r ptb-xl ptb-xl.zip
+    ```
+
+**NVIDIA GPU or CPU :** in `pyproject.toml`, remove the `triton-rocm` dependency and the `[[tool.uv.index]]` and `[tool.uv.sources]` blocks, then run `uv sync`. The default version of PyTorch (CUDA, also works on CPU) will be installed instead.
+
 # Running the project
 
-Make sure to follow the steps to be able to run the project  :
-    
-1. Create an virtual environment activate it and install the dependencies : 
+The first run adds the noise to the signals and saves the datasets as `clear.npz` and `noisy.npz` in `src/data/100/`. The next runs reuse them : delete these two files to generate them again, for example after changing `src/noise.py`.
+
+- **Try mode** : Customize and train a model according to your options (`uv run main.py -h` lists them).
     ```bash
-    python3 -m venv .env
-    source .env/bin/activate
-    pip install -r requirements.txt
+    uv run main.py -mode try -layers 4 -activation arctan -optimizer adam -epochs 20
     ```
 
-2. Download the database and add the `records100` and `records500` folders to `src/data/`. Then run: 
+- **Search mode** (default) : Random search over 100 configurations (search space in `src/search.py`), compared on the validation set. The best one is then trained again and saved. It takes several hours on a Radeon RX 6800 / 6900. `-resume` continues an interrupted search after the configurations already saved.
     ```bash
-    python3 src/main.py
-    ```
-   This will extract the data from the original dataset and save it as `npz` files and start the training with the choosen running mode.
-
-3. Run the project with one of these options:
-    - **Try mode** : Customize and train a model according to your options. 
-    ```bash
-    python3 main.py -mode try -other_options
-    ```
-    
-    - **Search mode** : Custom GridSearch that searchs the best parameters to optimize the model
-    ```bash
-    python3 main.py -mode search 
+    uv run main.py -mode search -dry_run   # only print the configurations
+    uv run main.py -mode search -n_configs 100
+    uv run main.py -mode search -n_configs 100 -resume
     ```
 
-    - **Best mode** : Loads the best model and runs it on the Test dataset
+- **Best mode** : Loads the best model found by the search mode and runs it on a test signal, as it is in the test set and with each type of noise, to plot the graphs.
     ```bash
-    python3 main.py -mode best
+    uv run main.py -mode best
     ```
 
 **Author :** Sebastian NATI.
