@@ -158,6 +158,32 @@ def plot_signal(signal,signal2 = None,name = "signal",label = "Original",label2 
     plt.savefig(f'{name}_test.pdf')
     plt.close(fig)
 
+def plot_comparison(original,noisy,denoised,name,title,n_leads = 3) :
+    '''
+    Original vs denoised (left) and noisy vs denoised (right) in the same figure, for the first
+    n_leads leads. The signals are (n_samples,12), the figure is saved in {name}.png.
+    '''
+    fig, axes = plt.subplots(n_leads, 2, figsize=(16, 2.3 * n_leads + 1), sharex=True, sharey='row')
+
+    for col, (signal, label) in enumerate(((original, 'Original'), (noisy, 'Noisy'))):
+        for i in range(n_leads):
+            ax = axes[i, col]
+            ax.plot(signal[:, i], label=label, **SIGNAL_STYLES[label])
+            ax.plot(denoised[:, i], label='Denoised', **SIGNAL_STYLES['Denoised'])
+            ax.grid(color='#e8e7e3', linewidth=0.6)
+            ax.spines[['top', 'right']].set_visible(False)
+            ax.margins(x=0.005)
+        axes[0, col].set_title(f'{label} vs denoised', fontsize=13, pad=26)
+        axes[0, col].legend(loc='lower center', bbox_to_anchor=(0.5, 1.0), ncol=2, frameon=False)
+        axes[-1, col].set_xlabel('Time (samples)')
+    for i in range(n_leads):
+        axes[i, 0].set_ylabel(f'Lead {LEADS[i]}\nAmplitude')
+
+    fig.suptitle(title, fontsize=16)
+    plt.tight_layout()
+    plt.savefig(f'{name}.png', dpi=130)
+    plt.close(fig)
+
 def apply_noises(x, snr_dB):
     '''
     Applies multiple types of noise to the input signal x and adjusts the total noise power 

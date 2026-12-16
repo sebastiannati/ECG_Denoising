@@ -217,5 +217,15 @@ def main():
                             label = label,
                             title = f'{label} vs denoised ECG - {noise_name}')
 
+        # Summary figure of the README : the 5 types of noise mixed, as in the dataset
+        x_mixed = src.noise.apply_noises(y_ref,snr_dB=5).astype(np.float32)
+        y_pred_mixed = model(torch.tensor(x_mixed).view(1,12,1000).to(device))[0].detach().cpu().numpy()
+        print(f"SNR after denoising - all noises mixed : {src.noise.calculate_snr(y_ref, y_pred_mixed.flatten() - y_ref):.1f} dB")
+        src.noise.plot_comparison(y_ref.reshape(12,-1).T,
+                                  x_mixed.reshape(12,-1).T,
+                                  y_pred_mixed.T,
+                                  name = f'results/{opt.vrs}/denoised_vs_original_and_noisy',
+                                  title = 'Denoised ECG compared with the original and noisy signals')
+
 if __name__ == '__main__':
     main()

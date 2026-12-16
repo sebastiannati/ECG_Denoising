@@ -183,7 +183,11 @@ On one test ECG with a single type of noise at 5 dB, the baseline wander is the 
 | White Gaussian noise | 14.9 dB |
 | Baseline wander | 9.7 dB |
 
-The graphs are in `src/results/100/` (`original_vs_noisy`, `original_vs_denoised` and `noisy_vs_denoised`).
+First three leads of the same ECG with the 5 types of noise mixed, at 5 dB (12.6 dB after denoising) :
+
+![Denoised ECG compared with the original and noisy signals](src/results/100/denoised_vs_original_and_noisy.png)
+
+The other graphs are in `src/results/100/` (`original_vs_noisy`, `original_vs_denoised` and `noisy_vs_denoised`).
 
 # Installation
 
